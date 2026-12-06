@@ -1955,6 +1955,83 @@ MCSection *TargetLoweringObjectFileCOFF::getSectionForJumpTable(
                                      UniqueID);
 }
 
+MCSection *TargetLoweringObjectFileCOFF::getSectionForMachineBasicBlock(
+    const Function &F, const MachineBasicBlock &MBB,
+    const TargetMachine &TM) const {
+  assert(MBB.isBeginSection() && "Basic block does not start a section!");
+  const auto *ParentSec =
+      static_cast<const MCSectionCOFF *>(MBB.getParent()->getSection());
+  StringRef ParentName = ParentSec->getName();
+
+  SmallString<128> Name;
+  if (ParentName == ".text" || ParentName.starts_with(".text$")) {
+    if (MBB.getSectionID() == MBBSectionID::ColdSectionID) {
+      // On COFF, use native `.text$unlikely` subsection by default so linkers
+      // (lld-link and link.exe) merge cold split blocks to the end of PE .text
+      // without >8-char section name warnings. Honor explicit user overrides.
+      if (BBSectionsColdTextPrefix == ".text.split.")
+        Name = ".text$unlikely";
+      else
+        Name = BBSectionsColdTextPrefix;
+    } else if (MBB.getSectionID() == MBBSectionID::ExceptionSectionID) {
+      Name = ".text$unlikely";
+    } else {
+      Name = ParentName;
+    }
+  } else {
+    Name = ParentName;
+  }
+
+  unsigned Characteristics = ParentSec->getCharacteristics();
+  unsigned UniqueID = NextUniqueID++;
+
+  if (Characteristics & COFF::IMAGE_SCN_LNK_COMDAT) {
+    const MCSymbol *COMDATSym = ParentSec->getCOMDATSymbol();
+    if (COMDATSym && getContext().getAsmInfo().hasCOFFAssociativeComdats()) {
+      return getContext().getCOFFSection(Name, Characteristics,
+                                         COMDATSym->getName(),
+                                         COFF::IMAGE_COMDAT_SELECT_ASSOCIATIVE,
+                                         UniqueID);
+    }
+    // MinGW / non-associative fallback: drop COMDAT on split fragment so it
+    // does not collide with the parent COMDAT symbol.
+    Characteristics &= ~COFF::IMAGE_SCN_LNK_COMDAT;
+  }
+
+  return getContext().getCOFFSection(Name, Characteristics, "", 0, UniqueID);
+}
+
+MCSection *TargetLoweringObjectFileCOFF::getUniqueSectionForFunction(
+    const Function &F, const TargetMachine &TM) const {
+  SectionKind Kind = SectionKind::getText();
+  if (F.hasSection())
+    return getExplicitSectionGlobal(&F, Kind, TM);
+
+  SmallString<256> Name = getCOFFSectionNameForUniqueGlobal(Kind);
+  unsigned Characteristics =
+      getCOFFSectionFlags(Kind, TM) | COFF::IMAGE_SCN_LNK_COMDAT;
+  int Selection = getSelectionForCOFF(&F);
+  if (!Selection)
+    Selection = COFF::IMAGE_COMDAT_SELECT_NODUPLICATES;
+  const GlobalValue *ComdatGV = F.hasComdat() ? getComdatGVForCOFF(&F) : &F;
+  unsigned UniqueID = NextUniqueID++;
+
+  if (!ComdatGV->hasPrivateLinkage()) {
+    MCSymbol *Sym = TM.getSymbol(ComdatGV);
+    StringRef COMDATSymName = Sym->getName();
+    if (std::optional<StringRef> Prefix = F.getSectionPrefix())
+      raw_svector_ostream(Name) << '$' << *Prefix;
+    if (getContext().getTargetTriple().isOSCygMing())
+      raw_svector_ostream(Name) << '$' << ComdatGV->getName();
+    return getContext().getCOFFSection(Name, Characteristics, COMDATSymName,
+                                       Selection, UniqueID);
+  }
+  SmallString<256> TmpData;
+  getMangler().getNameWithPrefix(TmpData, &F, /*CannotUsePrivateLabel=*/true);
+  return getContext().getCOFFSection(Name, Characteristics, TmpData, Selection,
+                                     UniqueID);
+}
+
 bool TargetLoweringObjectFileCOFF::shouldPutJumpTableInFunctionSection(
     bool UsesLabelDifference, const Function &F) const {
   if (TM->getTargetTriple().getArch() == Triple::x86_64) {

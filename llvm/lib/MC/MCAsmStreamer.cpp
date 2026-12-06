@@ -532,6 +532,8 @@ public:
   void emitWinCFIEndProc(SMLoc Loc) override;
   void emitWinCFIFuncletOrFuncEnd(SMLoc Loc) override;
   void emitWinCFISplitChained(SMLoc Loc) override;
+  void emitWinCFIEndFragment(SMLoc Loc) override;
+  void emitWinCFIStartChained(SMLoc Loc) override;
   void emitWinCFIPushReg(MCRegister Register, SMLoc Loc) override;
   void emitWinCFIPush2Regs(MCRegister Reg1, MCRegister Reg2,
                            SMLoc Loc) override;
@@ -2487,6 +2489,20 @@ void MCAsmStreamer::emitWinCFISplitChained(SMLoc Loc) {
   MCStreamer::emitWinCFISplitChained(Loc);
 
   OS << "\t.seh_splitchained";
+  EmitEOL();
+}
+
+void MCAsmStreamer::emitWinCFIEndFragment(SMLoc Loc) {
+  MCStreamer::emitWinCFIEndFragment(Loc);
+
+  OS << "\t# .seh_endfragment";
+  EmitEOL();
+}
+
+void MCAsmStreamer::emitWinCFIStartChained(SMLoc Loc) {
+  MCStreamer::emitWinCFIStartChained(Loc);
+
+  OS << "\t# .seh_startchained";
   EmitEOL();
 }
 

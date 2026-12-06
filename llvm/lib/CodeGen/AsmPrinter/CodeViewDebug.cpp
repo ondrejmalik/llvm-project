@@ -1373,10 +1373,15 @@ void CodeViewDebug::collectVariableInfoFromMFTable(
     LocalVariable Var;
     Var.DIVar = VI.Var;
 
+    const MCSection *FnSec = Asm->MF->getSection();
     for (const InsnRange &Range : Scope->getRanges()) {
       const MCSymbol *Begin = getLabelBeforeInsn(Range.first);
       const MCSymbol *End = getLabelAfterInsn(Range.second);
       End = End ? End : Asm->getFunctionEnd();
+      if (Asm->MF->hasBBSections() &&
+          (!Begin || !End || !Begin->isInSection() || !End->isInSection() ||
+           &Begin->getSection() != FnSec || &End->getSection() != FnSec))
+        continue;
       Var.DefRanges[DefRange].emplace_back(Begin, End);
     }
 
@@ -1457,6 +1462,15 @@ void CodeViewDebug::calculateRanges(
     } else
       End = Asm->getFunctionEnd();
 
+    // Skip ranges outside the entry section when basic block sections are
+    // enabled (CodeView def-range gaps require all ranges in a single section).
+    if (Asm->MF->hasBBSections()) {
+      const MCSection *FnSec = Asm->MF->getSection();
+      if (!Begin || !End || !Begin->isInSection() || !End->isInSection() ||
+          &Begin->getSection() != FnSec || &End->getSection() != FnSec)
+        continue;
+    }
+
     // If the last range end is our begin, just extend the last range.
     // Otherwise make a new range.
     SmallVectorImpl<std::pair<const MCSymbol *, const MCSymbol *>> &R =
@@ -1507,6 +1521,7 @@ void CodeViewDebug::collectVariableInfo(const DISubprogram *SP) {
 }
 
 void CodeViewDebug::beginFunctionImpl(const MachineFunction *MF) {
+  InSplitSection = false;
   const TargetSubtargetInfo &TSI = MF->getSubtarget();
   const TargetRegisterInfo *TRI = TSI.getRegisterInfo();
   const MachineFrameInfo &MFI = MF->getFrameInfo();
@@ -3061,6 +3076,14 @@ void CodeViewDebug::collectLexicalBlockInfo(
   // and the variables they contain.
   if (Ranges.size() != 1 || !getLabelAfterInsn(Ranges.front().second))
     IgnoreScope = true;
+  else if (Asm->MF->hasBBSections()) {
+    const MCSection *FnSec = Asm->MF->getSection();
+    const MCSymbol *B = getLabelBeforeInsn(Ranges.front().first);
+    const MCSymbol *E = getLabelAfterInsn(Ranges.front().second);
+    if (!B || !E || !B->isInSection() || !E->isInSection() ||
+        &B->getSection() != FnSec || &E->getSection() != FnSec)
+      IgnoreScope = true;
+  }
 
   if (IgnoreScope) {
     // This scope can be safely ignored and eliminating it will reduce the
@@ -3174,11 +3197,23 @@ static bool isUsableDebugLoc(DebugLoc DL) {
   return false;
 }
 
+void CodeViewDebug::beginBasicBlockSection(const MachineBasicBlock &MBB) {
+  DebugHandlerBase::beginBasicBlockSection(MBB);
+  InSplitSection = !MBB.isEntryBlock();
+}
+
+void CodeViewDebug::endBasicBlockSection(const MachineBasicBlock &MBB) {
+  DebugHandlerBase::endBasicBlockSection(MBB);
+  InSplitSection = false;
+}
+
 void CodeViewDebug::beginInstruction(const MachineInstr *MI) {
   DebugHandlerBase::beginInstruction(MI);
 
-  // Ignore DBG_VALUE and DBG_LABEL locations and function prologue.
-  if (!Asm || !CurFn || MI->isDebugInstr() ||
+  // Ignore DBG_VALUE and DBG_LABEL locations, function prologue, and
+  // instructions emitted into split basic block sections (CodeView line tables
+  // require offsets relative to the function start within a single section).
+  if (!Asm || !CurFn || InSplitSection || MI->isDebugInstr() ||
       MI->getFlag(MachineInstr::FrameSetup))
     return;
 

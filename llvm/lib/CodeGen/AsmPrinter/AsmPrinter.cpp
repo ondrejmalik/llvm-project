@@ -2409,10 +2409,9 @@ void AsmPrinter::emitFunctionBody() {
     }
 
     // We must emit temporary symbol for the end of this basic block, if either
-    // we have BBLabels enabled or if this basic blocks marks the end of a
+    // we have BBLabels enabled or if this basic block marks the end of a
     // section.
-    if (MF->getTarget().Options.BBAddrMap ||
-        (MAI.hasDotTypeDotSizeDirective() && MBB.isEndSection()))
+    if (MF->getTarget().Options.BBAddrMap || MBB.isEndSection())
       OutStreamer->emitLabel(MBB.getEndSymbol());
 
     if (MBB.isEndSection()) {

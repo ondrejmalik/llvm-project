@@ -545,6 +545,12 @@ public:
 
   /// Process beginning of an instruction.
   void beginInstruction(const MachineInstr *MI) override;
+
+  void beginBasicBlockSection(const MachineBasicBlock &MBB) override;
+  void endBasicBlockSection(const MachineBasicBlock &MBB) override;
+
+private:
+  bool InSplitSection = false;
 };
 
 template <> struct DenseMapInfo<CodeViewDebug::LocalVarDef> {

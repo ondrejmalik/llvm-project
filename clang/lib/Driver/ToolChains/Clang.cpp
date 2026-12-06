@@ -6684,7 +6684,8 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
           << A->getAsString(Args) << /*hasReplacement=*/true
           << "-fbasic-block-address-map";
       CmdArgs.push_back("-fbasic-block-address-map");
-    } else if (Triple.isX86() && Triple.isOSBinFormatELF()) {
+    } else if (Triple.isX86() &&
+               (Triple.isOSBinFormatELF() || Triple.isOSBinFormatCOFF())) {
       if (Val != "all" && Val != "none" && !Val.starts_with("list="))
         D.Diag(diag::err_drv_invalid_value)
             << A->getAsString(Args) << A->getValue();

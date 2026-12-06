@@ -546,6 +546,13 @@ void BasicBlockSections::assignColdSectionWithPGO(MachineFunction &MF) {
 // according to the specification provided by the -fbasic-block-sections flag,
 // or according to the PGO/AutoFDO profile with -function-splitting=all.
 bool BasicBlockSections::runOnMachineFunction(MachineFunction &MF) {
+  // On Windows COFF, Win64 SEH / C++ EH funclets and landing pads compute
+  // section-relative label differences in their LSDA tables, so skip splitting
+  // functions that contain EH funclets or landing pads.
+  if (MF.getTarget().getTargetTriple().isOSBinFormatCOFF() &&
+      (MF.hasEHFunclets() || !MF.getLandingPads().empty()))
+    return false;
+
   auto BBSectionsType = MF.getTarget().getBBSectionsType();
 
   DenseMap<UniqueBBID, BBClusterInfo> FuncClusterInfo;

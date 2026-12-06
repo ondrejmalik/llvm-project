@@ -850,13 +850,22 @@ void MCStreamer::emitWinCFIStartProc(const MCSymbol *Symbol, SMLoc Loc) {
 }
 
 void MCStreamer::emitWinCFIEndProc(SMLoc Loc) {
-  WinEH::FrameInfo *CurFrame = EnsureValidWinFrameInfo(Loc);
-  if (!CurFrame)
+  const MCAsmInfo &MAI = Context.getAsmInfo();
+  if (!MAI.usesWindowsCFI())
+    return getContext().reportError(
+        Loc, ".seh_* directives are not supported on this target");
+  WinEH::FrameInfo *CurFrame = CurrentWinFrameInfo;
+  if (!CurFrame) {
+    getContext().reportError(
+        Loc, ".seh_ directive must appear within an active frame");
     return;
+  }
   CurrentWinFrameInfo = nullptr;
 
-  MCSymbol *Label = emitCFILabel();
-  CurFrame->End = Label;
+  if (!CurFrame->End) {
+    MCSymbol *Label = emitCFILabel();
+    CurFrame->End = Label;
+  }
   const MCSymbol **FuncletOrFuncEndPtr =
       CurFrame->ChainedParent ? &CurFrame->ChainedParent->FuncletOrFuncEnd
                               : &CurFrame->FuncletOrFuncEnd;
@@ -874,7 +883,9 @@ void MCStreamer::emitWinCFIEndProc(SMLoc Loc) {
   for (size_t I = CurrentProcWinFrameInfoStartIndex, E = WinFrameInfos.size();
        I != E; ++I)
     emitWindowsUnwindTables(WinFrameInfos[I].get());
-  switchSection(CurFrame->TextSection);
+  WinEH::FrameInfo *RootFrame =
+      CurFrame->ChainedParent ? CurFrame->ChainedParent : CurFrame;
+  switchSection(RootFrame->TextSection);
 }
 
 void MCStreamer::emitWinCFIFuncletOrFuncEnd(SMLoc Loc) {
@@ -913,6 +924,41 @@ void MCStreamer::emitWinCFISplitChained(SMLoc Loc) {
       CurFrame->Function, Label, ChainedParent));
   CurrentWinFrameInfo = WinFrameInfos.back().get();
   CurrentWinFrameInfo->TextSection = getCurrentSectionOnly();
+}
+
+void MCStreamer::emitWinCFIEndFragment(SMLoc Loc) {
+  WinEH::FrameInfo *CurFrame = EnsureValidWinFrameInfo(Loc);
+  if (!CurFrame)
+    return;
+
+  MCSymbol *Label = emitCFILabel();
+  CurFrame->End = Label;
+  if (!CurFrame->ChainedParent && !CurFrame->FuncletOrFuncEnd)
+    CurFrame->FuncletOrFuncEnd = Label;
+}
+
+void MCStreamer::emitWinCFIStartChained(SMLoc Loc) {
+  const MCAsmInfo &MAI = Context.getAsmInfo();
+  if (!MAI.usesWindowsCFI())
+    return getContext().reportError(
+        Loc, ".seh_* directives are not supported on this target");
+  WinEH::FrameInfo *CurFrame = CurrentWinFrameInfo;
+  if (!CurFrame) {
+    getContext().reportError(
+        Loc, ".seh_ directive must appear within an active frame");
+    return;
+  }
+
+  WinEH::FrameInfo *ChainedParent =
+      CurFrame->ChainedParent ? CurFrame->ChainedParent : CurFrame;
+  MCSymbol *Label = emitCFILabel();
+  WinFrameInfos.emplace_back(std::make_unique<WinEH::FrameInfo>(
+      ChainedParent->Function, Label, ChainedParent));
+  CurrentWinFrameInfo = WinFrameInfos.back().get();
+  CurrentWinFrameInfo->TextSection = getCurrentSectionOnly();
+  CurrentWinFrameInfo->PrologEnd = Label;
+  CurrentWinFrameInfo->FunctionLoc = ChainedParent->FunctionLoc;
+  CurrentWinFrameInfo->Version = ChainedParent->Version;
 }
 
 void MCStreamer::emitWinEHHandler(const MCSymbol *Sym, bool Unwind, bool Except,

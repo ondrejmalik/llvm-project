@@ -254,6 +254,28 @@ void WinException::endFunclet() {
   endFuncletImpl();
 }
 
+void WinException::beginBasicBlockSection(const MachineBasicBlock &MBB) {
+  if (!shouldEmitMoves && !shouldEmitPersonality)
+    return;
+  if (HasExplicitWinCFIRanges || MBB.isEntryBlock() || !CurrentFuncletEntry)
+    return;
+  Asm->OutStreamer->emitWinCFIStartChained();
+}
+
+void WinException::endBasicBlockSection(const MachineBasicBlock &MBB) {
+  if (!shouldEmitMoves && !shouldEmitPersonality)
+    return;
+  if (HasExplicitWinCFIRanges || !Asm->MF->hasBBSections())
+    return;
+  // For single-section functions, let endFunction/emitWinCFIEndProc emit the
+  // end label as before.
+  if (MBB.sameSection(&Asm->MF->front()) && &MBB == &Asm->MF->back())
+    return;
+  if (!Asm->OutStreamer->hasActiveWinCFI())
+    return;
+  Asm->OutStreamer->emitWinCFIEndFragment();
+}
+
 void WinException::endFuncletImpl() {
   // No funclet to process?  Great, we have nothing to do.
   if (!CurrentFuncletEntry)
